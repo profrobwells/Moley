@@ -1,0 +1,152 @@
+---
+title: "Newspapers com analysis"
+author: "Wells"
+date: "2026-11-27"
+output: html_document
+---
+
+This notebook documents a metadata capture from Newspapers.com of news content citing Raymond Moley in some fashion. It processes 1,874 results.
+
+```{r}
+# install.packages("chromote")
+library(rvest)
+library(chromote)
+library(dplyr)
+library(purrr)
+library(stringr)
+library(readr)
+library(tidyverse)
+
+```
+# Importing 1,874 entries, 1939-1973
+```{r}
+pt1 <- read_csv("newspapers_1939_1949.csv")
+pt2 <- read_csv("newspapers_1950_1955.csv")
+pt3 <- read_csv("newspapers_1956_1973.csv")
+
+metadata <- rbind(pt1, pt2, pt3)
+
+write_csv(metadata, "metadata_1874.csv")
+
+```
+
+
+Note: After some trial and error (ahem!), I constructed a search in Newspapers.com for "Raymond Moley" and "Moley said" which captured news articles, columns and letters to the editor in which he was cited, typically for a speech or public appearance. Some citations were letters complaining about one of his columns or a columnist citing Moley's speech, column or a book.
+
+Newspapers.com doesn't allow direct export of search metadata, let alone articles. After consulting Google Gemini Hydrogen 4 (11/25-27 2026), it produced a javascript snippet that allowed the capture of Newspapers.com data in the GUI on a webpage. To do this, I accessed Firefox's developer tools and the console panel (left click | Inspect | Developer).
+
+I then split up the search into three segments since Newspapers.com only displays 1,000 results for the metadata. 1939 was chosen as the first year since Moley officially broke from Roosevelt that year with the publication of "After Seven Years." 1973 was the endpoint because it was the year before Moley's death and I didn't want to capture obituarites. The results were 1,874 search results. The search was broken up into three segments: 1939-1949: 931 results; 1950-1955, 421 results; 1956-1973, 522 results.
+
+Once a full search segment was displayed in the browser, I pasted the following javascript in the console panel at the prompt:
+
+```{}
+
+// Run in the browser Console on a Newspapers.com search results page
+const rows = [['title', 'date_and_location', 'snippet', 'url']];
+document.querySelectorAll('a[href*="/image/"], a[href*="/newspage/"]').forEach(link => {
+  const card = link.closest('li, article, div[class*="Result"], div[class*="result"]') || link.parentElement;
+  const text = card ? card.innerText.split('\n').map(s => s.trim()).filter(Boolean) : [];
+  if (text.length >= 2) {
+    rows.push([
+      text[0] || '',
+      text[1] || '',
+      text.slice(2).join(' '),
+      link.href
+    ]);
+  }
+});
+
+const csv = rows.map(r => r.map(v => `"${v.replace(/"/g, '""')}"`).join(',')).join('\n');
+const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+const a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = 'newspapers_page.csv';
+a.click();
+
+```
+
+This produced a .csv file, which I processed in R below.
+
+With this data, I will then line up speeches and columns to determine which ones gained the most news coverage.
+
+
+
+### Cleaning captured data
+```{r}
+
+
+# Assuming your data frame is named df
+parsed_df <- metadata %>%
+  mutate(
+    # 1. Extract newspaper name and page number using capture groups
+    newspaper = str_trim(str_remove(title, "\\s*•\\s*Page.*$")),
+    page = as.numeric(str_match(title, "•\\s*Page\\s*(\\d+)")[, 2]),
+    
+    # 2. Parse the date and extract the year
+    date_clean = str_remove(date_and_location, "^[A-Za-z]+,\\s*"),
+    date = mdy(date_clean),
+    year = year(date),
+    
+    # 3. Extract city, state, and number of matches from 'snippet'
+    city = str_extract(snippet, "^[^,]+"),
+    state = str_trim(str_extract(snippet, "(?<=,\\s)[A-Za-z ]+(?=\\s+\\d+\\s+of)")),
+    number_of_matches = as.numeric(str_extract(snippet, "(?<=of\\s)\\d+"))
+  ) %>%
+  select(-date_clean) |> 
+  select(year, date, newspaper, number_of_matches, page, city, state, url)
+
+
+write_csv(parsed_df, "moley_newspaper_cites_1939_73.csv")
+
+```
+
+
+#Start import here of the processed data
+
+```{r}
+parsed_df1 <- read_csv("moley_newspaper_cites_1939_73.csv")
+```
+
+
+
+# count years
+```{r}
+parsed_df |> 
+  count(year) |> 
+  arrange(desc(n))
+
+```
+
+
+#chart
+```{r}
+parsed_df |> 
+  count(year) |> 
+ggplot(aes(y=n, x=year, fill = n)) +
+  geom_col(position = "dodge") +
+theme(legend.position = "none") +
+  scale_x_continuous(breaks = seq(1940, 1972, by = 2))+
+  labs(title = "News citations of Raymond Moley, 1939-1973",
+       y = "Articles / year",
+       x = "",
+       caption = "n=1874. Source: Newspapers.com, Graphic by Rob Wells, 11-27-2026")
+
+
+```
+
+
+
+# count dates
+```{r}
+dates <- parsed_df |> 
+  count(date) |> 
+  arrange(desc(n)) |> 
+  filter(n > 5)
+
+write_csv(dates, "major_dates_moley_news.csv")
+
+```
+
+
+
+

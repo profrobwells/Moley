@@ -49,8 +49,18 @@ speeches <- letters |>
 ```{r}
 speeches |> 
   count(year) |> 
-  arrange(desc(n))
-#38 lack a year
+  arrange(desc(year))
+#38 speeches lack a year
+
+
+```
+
+#average
+```{r}
+speeches |> 
+  count(year) |> 
+  summarize(mean(n, na.rm= TRUE))
+#17 speeches per year ib average
 
 
 ```
