@@ -1,49 +1,19 @@
 ---
 title: "Moley speech analysis"
 author: "Wells"
-date: "2026-09-23"
+date: "2026-11-29"
 output: html_document
 ---
 ```{r}
 library(tidyverse)
 ```
 
-
 ```{r}
-#import full index: 6563 items
-#This imports Hoover_search_BACKUP_JAN_10_Hoover Moley Search Requests Aug 8 2024 copy.xlsx - complete_moley_index.csv
-
-letters <- read_csv("Hoover_moley_index_9_2026.csv") |> 
-  janitor::clean_names() |> 
-  mutate(box = as.character(box)) |> 
-  mutate(subject = paste0(first, " ",last))
-
-#267 rows with content
-letters1 <- letters |> 
-  filter(august_priority_1_5 !="NA" | notes != "NA" | select != "NA")
-
-#766 speeches
-speeches <- letters |> 
-  filter(grepl("speech|address|remarks", subject, ignore.case = TRUE)) |> 
-  select(year_notes, year, subject, box, index, folder, location) |> 
-  rename(date = year_notes) |> 
-  mutate(year1 = year) |> 
-    mutate(
-    year = case_when(
-      # 1. Extract existing 4-digit years (e.g., "1939", "1950s", "1949-1950")
-      str_detect(date, "\\b(19|20)\\d{2}\\b") ~ 
-        as.numeric(str_extract(date, "\\b(19|20)\\d{2}\\b")),
-      
-      # 2. Extract 2-digit years from dash-separated dates (e.g., "1-Oct-40", "24-Feb-32")
-      str_detect(date, "-\\d{2}$") ~ 
-        1900 + as.numeric(str_extract(date, "\\d{2}$")),
-      
-      # 3. Everything else (NA, "n.d.", "copy", plain text without years) becomes NA
-      TRUE ~ NA_real_
-    )
-  )
-
+speeches <- read_csv("../data/Updated_moley_speeches_index.csv") |> 
+  mutate(date = mdy(date))
 ```
+
+
 
 #cleaning - speeches - years
 ```{r}
@@ -60,7 +30,7 @@ speeches |>
 speeches |> 
   count(year) |> 
   summarize(mean(n, na.rm= TRUE))
-#17 speeches per year ib average
+#18 speeches per year mentioned on average
 
 
 ```
@@ -88,8 +58,8 @@ speeches |>
    scale_x_continuous(breaks=c(1914, 1920, 1930, 1940, 1950, 1960,1970)) +
   theme(legend.position = "none") +
     labs(title = "Raymond Moley Speeches",
-       subtitle = "766 speeches 1914-1968",
-       caption = "38 speeches lacked date entry. Graphic by Rob Wells, 9-19-2026",
+       subtitle = "657 speeches 1914-1968",
+       caption = "Graphic by Rob Wells, 11-29-2026",
        y="Count",
        x="Year")
   
@@ -134,9 +104,9 @@ speeches <- speeches |>
 
 ```
 
-About 26% of Moley's speeches were to business groups, according to an analysis of his records. fn
+About 30% of Moley's speeches were to business groups, according to an analysis of his records. fn
 
-fn: See "speech analysis 9-18-2026.Rmd" which analyzed the Hoover Institution finding aid for Moley's papers. It examined 766 index entries for speeches and talks for references to presentations to business and economic groups such as the National Association of Manufacturers; it captured 198 entries, or 26%. AI disclosure: #Gemini 3.6 Flash constructed the regular expression to search for the business groups. The search terms were validated after five iterations of human review.
+fn: See "speech analysis 9-18-2026.Rmd" which analyzed the Hoover Institution finding aid for Moley's papers. It examined 657 index entries for speeches and talks for references to presentations to business and economic groups such as the National Association of Manufacturers; it captured 197 entries, or 30%. AI disclosure: #Gemini 3.6 Flash constructed the regular expression to search for the business groups. The search terms were validated after five iterations of human review.
 
 # To Political Groups
 
@@ -182,10 +152,10 @@ political <- speeches |>
 ```
 
 
-Moley delivered 51 speeches or 7% of all his speeches to political groups. Almost all were to Republican gatherings, and the two for Democrats were a 1940 speech for Virginia Democrats for Wilkie, and a 1936 speech to Young Democrats. 
+Moley delivered 50 speeches or 7.6% of all his speeches to political groups. Almost all were to Republican gatherings, and the two for Democrats were a 1940 speech for Virginia Democrats for Wilkie, and a 1936 speech to Young Democrats. 
 
 fn
-See "speech analysis 9-18-2026.Rmd" which analyzed the Hoover Institution finding aid for Moley's papers. It examined 766 index entries for speeches and talks for references to presentations to political groups such as the Republican Women's Association; it captured 51 entries, or 7% of all speeches listed. AI disclosure: #Gemini 3.6 Flash constructed the regular expression to search for the political groups. The search terms were validated after two iterations of human review.
+See "speech analysis 9-18-2026.Rmd" which analyzed the Hoover Institution finding aid for Moley's papers. It examined 657 index entries for speeches and talks for references to presentations to political groups such as the Republican Women's Association; it captured 50 entries, or 7.6% of all speeches listed. AI disclosure: #Gemini 3.6 Flash constructed the regular expression to search for the political groups. The search terms were validated after two iterations of human review.
 
 
 
@@ -194,6 +164,7 @@ See "speech analysis 9-18-2026.Rmd" which analyzed the Hoover Institution findin
 # Notes
 
 # Import cleaned index of 657 speeches
+the 657 are the ones Moley delivered. The 765 are all speeches including ones drafted for Roosevelt and Dewey
 ```{r}
 index <- read_csv("Updated_moley_speeches_index.csv")
 
@@ -284,5 +255,57 @@ fix <- fix %>%
 fix |> 
   count(year) |> 
   arrange(desc(n))
+```
+
+
+
+
+#-----------------------------
+# Older file that has all speeches but not those Moley delivered
+#-----------------------------
+
+
+#this tracks speeches Moley ghostwrote for FDR, Dewey, or Willkie but didnt deliver himself
+```{r}
+#import full index: 6563 items
+#This imports Hoover_search_BACKUP_JAN_10_Hoover Moley Search Requests Aug 8 2024 copy.xlsx - complete_moley_index.csv
+
+
+
+letters <- read_csv("Hoover_moley_index_9_2026.csv") |> 
+  janitor::clean_names() |> 
+  mutate(box = as.character(box)) |> 
+  mutate(subject = paste0(first, " ",last))
+
+#267 rows with content
+letters1 <- letters |> 
+  filter(august_priority_1_5 !="NA" | notes != "NA" | select != "NA")
+
+#766 speeches
+speeches <- letters |> 
+  filter(grepl("speech|address|remarks", subject, ignore.case = TRUE)) |> 
+  select(year_notes, year, subject, box, index, folder, location) |> 
+  rename(date = year_notes) |> 
+  mutate(year1 = year) |> 
+    mutate(
+    year = case_when(
+      # 1. Extract existing 4-digit years (e.g., "1939", "1950s", "1949-1950")
+      str_detect(date, "\\b(19|20)\\d{2}\\b") ~ 
+        as.numeric(str_extract(date, "\\b(19|20)\\d{2}\\b")),
+      
+      # 2. Extract 2-digit years from dash-separated dates (e.g., "1-Oct-40", "24-Feb-32")
+      str_detect(date, "-\\d{2}$") ~ 
+        1900 + as.numeric(str_extract(date, "\\d{2}$")),
+      
+      # 3. Everything else (NA, "n.d.", "copy", plain text without years) becomes NA
+      TRUE ~ NA_real_
+    )
+  )
+
+```
+### write to csv
+```{r}
+# write_csv(speeches,"../data/moley_ghostwritten_all_speeches_766.csv")
+
 ```
 

@@ -7,26 +7,275 @@ output: html_document
 
 This notebook documents a metadata capture from Newspapers.com of news content citing Raymond Moley in some fashion. It processes 1,874 results.
 
+I have a list of 657 speeches that Raymond Moley delivered over his lifetime and I wanted to figure out which ones drew the most news interest. So I dug up nearly 1900 citations of newspapers articles over 35 years from Newspapers.com that attributed something to Moley and matched that to the speeches list. 
+
 ```{r}
 # install.packages("chromote")
+# install.packages("quanteda.textstats")
 library(rvest)
 library(chromote)
-library(dplyr)
-library(purrr)
-library(stringr)
-library(readr)
 library(tidyverse)
+library(lubridate)
+library(quanteda)
+library(quanteda.textstats)
 
 ```
+
+#Start import here of the processed data
+
+```{r}
+parsed_df <- read_csv("./data/moley_newspaper_cites_1939_73.csv")
+```
+
+
+
+# count years
+```{r}
+parsed_df |> 
+  count(year) |> 
+  arrange(desc(n))
+
+```
+
+
+#chart
+```{r}
+parsed_df |> 
+  count(year) |> 
+ggplot(aes(y=n, x=year, fill = n)) +
+  geom_col(position = "dodge") +
+theme(legend.position = "none") +
+  scale_x_continuous(breaks = seq(1940, 1972, by = 2))+
+  labs(title = "News citations of Raymond Moley, 1939-1973",
+       y = "Articles / year",
+       x = "",
+       caption = "n=1874. Source: Newspapers.com, Graphic by Rob Wells, 11-27-2026")
+
+
+```
+
+
+
+# count dates
+```{r}
+dates <- parsed_df |> 
+  count(date) |> 
+  arrange(desc(n)) |> 
+  filter(n > 5)
+# 
+# write_csv(dates, "./data/major_dates_moley_news.csv")
+
+```
+
+
+
+### Match with speeches
+
+Import speeches
+
+```{r}
+speech <- read_csv("./Hoover_Moley_Index/Updated_moley_speeches_index.csv") |> 
+  mutate(date = mdy(date))
+
+
+```
+### Match major coverage and speeches
+
+```{r}
+#filter major news against the dates - 17 
+dates2 <- parsed_df |> 
+  count(date) |> 
+  arrange(desc(n)) |> 
+  filter(n > 10) 
+
+majornews <- parsed_df |> 
+  inner_join(dates2)
+
+
+
+
+```
+
+fuzzy match
+
+Gemini Hydrogen
+
+matching on metadata signals:
+
+    Date proximity: News articles published 0 to 3 days after the speech date.
+
+    Geographic / Location overlap (if available): Checking whether the speech subject mentions the newspaper's city or state (e.g., a speech titled "Remarks in Chicago, Illinois" matching a newspaper from city = "Chicago", state = "Illinois" or "IL").
+
+Here is the complete R script using dplyr and lubridate to perform this metadata-based fuzzy match and rank the best speech candidate for each news article.
+
+```{r}
+
+# Helper to normalize city names (especially NYC variants)
+normalize_city <- function(x) {
+  x %>%
+    str_to_lower() %>%
+    str_trim() %>%
+    str_replace_all("\\.", "") %>%
+    str_replace("^nyc$|^new york city$|^manhattan$|^brooklyn$", "new york")
+}
+
+# Lookup table for US state abbreviations -> full names
+state_lookup <- setNames(str_to_lower(state.name), str_to_lower(state.abb))
+
+news_df <- parsed_df %>%
+  mutate(
+    news_id     = paste0("news_", row_number()),
+    news_date   = as.Date(date),
+    city_clean  = normalize_city(city),
+    state_raw   = str_to_lower(str_trim(state)),
+    state_clean = coalesce(state_lookup[state_raw], state_raw)
+  )
+
+speech_df <- speech %>%
+  mutate(
+    speech_id     = paste0("speech_", row_number()),
+    speech_date   = as.Date(date),
+    subject_clean = subject %>%
+      str_to_lower() %>%
+      str_replace_all("\\.", "") %>%
+      str_replace_all("\\bnyc\\b|\\bnew york city\\b", "new york")
+  )
+
+# Join articles published 0 to 3 days AFTER a speech
+candidates <- news_df %>%
+  mutate(
+    window_start = news_date - days(3),
+    window_end   = news_date
+  ) %>%
+  inner_join(
+    speech_df,
+    by = join_by(between(y$speech_date, x$window_start, x$window_end))
+  ) %>%
+  mutate(
+    days_after = as.numeric(news_date - speech_date),
+    
+    # Match city and state with word boundaries to avoid partial-word false hits
+    city_in_subject = !is.na(city_clean) & city_clean != "" &
+      str_detect(subject_clean, paste0("\\b", str_escape(city_clean), "\\b")),
+    
+    state_in_subject = !is.na(state_clean) & state_clean != "" &
+      str_detect(subject_clean, paste0("\\b", str_escape(state_clean), "\\b")),
+    
+    # Revised scoring:
+    # 1. Give 1-day lag (days_after == 1) equal or higher base weight than same-day (days_after == 0)
+    date_score = case_when(
+      days_after == 1 ~ 4,  # Next-day coverage is standard for print newspapers
+      days_after == 0 ~ 3,  # Same-day (evening editions or advance texts)
+      days_after == 2 ~ 2,
+      days_after == 3 ~ 1,
+      TRUE            ~ 0
+    ),
+    
+    # 2. Strong boost for exact city match; smaller boost for state match
+    location_score = if_else(city_in_subject, 6, 0) +
+                     if_else(state_in_subject, 2, 0),
+    
+    match_score = date_score + location_score
+  )
+
+# Pick best match, keeping ties if two speeches score identically so you can inspect them
+best_matches <- candidates %>%
+  group_by(news_id) %>%
+  slice_max(order_by = match_score, n = 1, with_ties = TRUE) %>%
+  ungroup() %>%
+  select(
+    news_id, news_date, newspaper, city, state, number_of_matches, url,
+    speech_id, speech_date, days_after, subject, box_folder, match_score
+  )
+```
+
+
+
+
+# most covered speeches
+```{r}
+best_matches |> 
+  count(speech_id) |> 
+  arrange(desc(n))
+
+```
+
+
+Old
+
+speech_id
+<chr>
+n
+<int>
+speech_386	45			
+speech_320	42			
+speech_277	34			
+speech_136	30			
+speech_597	23			
+speech_129	22			
+speech_207	17			
+speech_219	17			
+speech_324	16			
+speech_128	13	
+
+```{r}
+x <- best_matches |> 
+  filter(speech_id == "speech_122") |> 
+  select(news_date, url)
+
+
+browseURL(x$url[1])
+```
+
+
+
+
+speech_386	45	- 	water development spending more a threat than communism. oct 30 1951	
+speech_320	42	- NAM speech condemning big gover. dec 9 1949		
+speech_277	34	- Geoge Sokolsky column citing Moley March 4 1948	+ Moley column	
+speech_135	21. - Speech to Wilkie campaign. FDR lust for power Oct 25 1940	
+speech_319	35	- faults 2 party system. University of Texas Address December 8, 1949	
+speech_130	25	- nation close to war, backs wilkie. Boston Chamber of Commerce Address, (no text or notes) October 7, 1940		
+speech_597	23		= moley attacking kennedy at governor's assn meeting. Governors' Conference Address, (no text or notes) June 27, 1961	
+speech_129	22	- nation close to war, backs wilkie. Boston Chamber of Commerce Address, (no text or notes) October 7, 1940			
+speech_207	17		- democratic partry defeat advocated. Ohio State Bar Association Address May 12, 1944	
+speech_219	17		- 12 commandments for republicans to win. Indiana State Bar Association Address January 13, 1945	
+speech_126	16 - criticizes fdr for third term. Chicago Union League Club Address September 17, 1940
+speech_324	16 - SHOULD BE SPEECH 323. Milwaukee Town Hall Address January 9, 1950 DEBATE			
+speech_128	13 - at wilkie club. critical of fdr. Stamford Associated Willkie Clubs Address (Conn.), See also SPECIAL CORRESPONDENCE O
+speech_323	13	- Ag policy debate. Milwaukee Town Hall Address January 9, 1950 DEBATE			
+speech_116	12	- SPEECH 117. DELETE- IDENTICAL
+speech_117	12		-IDENTICAL RESULTS AS SPEECH 116.  fDR third term criticized. 	Milwaukee City Club Address, (no text or notes) February 20, 1940	
+speech_376	12	- CREATE A new party. Mississippi Economic Council Address April 24, 1951		
+speech_134	11	- Wilkie campaign speech. Virginia Democrats for Willkie Address October 16, 1940		
+speech_205	11	- praises little man for saving u.s. Pittsburgh Advertising Club Address, (no text or notes) March 14, 1944		
+speech_256	11	- anticommunist speech. outlaw it. San Francisco Advertising Club Address April 2, 1947
+speech_462	11	- something for nothing is vice. United Fresh Fruit and Vegetable Association Address February 1, 1954	
+speech_122	10 - fdr third term criticized. Jamestown Civic Forum Address (NY) March 12, 1940
+
+### Detailed record
+```{r}
+best_matches |> 
+  filter(speech_id =="speech_136")
+
+```
+
+
+
+
+#------------------------------------------------------
+# Older cleaning sequence
+#------------------------------------------------------
+
 # Importing 1,874 entries, 1939-1973
 ```{r}
-pt1 <- read_csv("newspapers_1939_1949.csv")
-pt2 <- read_csv("newspapers_1950_1955.csv")
-pt3 <- read_csv("newspapers_1956_1973.csv")
+pt1 <- read_csv("./data/newspapers_1939_1949.csv")
+pt2 <- read_csv("./data/newspapers_1950_1955.csv")
+pt3 <- read_csv("./data/newspapers_1956_1973.csv")
 
 metadata <- rbind(pt1, pt2, pt3)
 
-write_csv(metadata, "metadata_1874.csv")
+write_csv(metadata, "./data/metadata_1874.csv")
 
 ```
 
@@ -101,52 +350,61 @@ write_csv(parsed_df, "moley_newspaper_cites_1939_73.csv")
 ```
 
 
-#Start import here of the processed data
 
-```{r}
-parsed_df1 <- read_csv("moley_newspaper_cites_1939_73.csv")
+
+```{r old code}
+
+
+# 1. Clean dates and standardize location strings
+news_df <- parsed_df %>%
+  mutate(
+    news_id   = paste0("news_", row_number()),
+    news_date = as.Date(date),
+    city_clean  = str_to_lower(str_trim(city)),
+    state_clean = str_to_lower(str_trim(state))
+  )
+
+speech_df <- speech %>%
+  mutate(
+    speech_id     = paste0("speech_", row_number()),
+    speech_date   = as.Date(date),
+    subject_clean = str_to_lower(str_trim(subject))
+  )
+
+# 2. Join articles published 0 to 3 days AFTER a speech
+# (Adjust `days(3)` if articles can lag by more days)
+candidates <- news_df %>%
+  mutate(
+    window_start = news_date - days(3),
+    window_end   = news_date
+  ) %>%
+  inner_join(
+    speech_df,
+    by = join_by(between(y$speech_date, x$window_start, x$window_end))
+  ) %>%
+  mutate(
+    days_after = as.numeric(news_date - speech_date),
+    
+    # 3. Score metadata alignment
+    # Check if the newspaper's city or state appears inside the speech's subject line
+    city_in_subject  = !is.na(city_clean) & city_clean != "" & str_detect(subject_clean, fixed(city_clean)),
+    state_in_subject = !is.na(state_clean) & state_clean != "" & str_detect(subject_clean, fixed(state_clean)),
+    
+    # Composite match score:
+    # - Closer date gives higher score (0 days = +3, 1 day = +2, 2 days = +1, 3 days = 0)
+    # - City match in subject adds +5; State match adds +2
+    match_score = (3 - days_after) + 
+                  if_else(city_in_subject, 5, 0) + 
+                  if_else(state_in_subject, 2, 0)
+  )
+
+# 4. Pick the highest-scoring speech per news article
+best_matches <- candidates %>%
+  group_by(news_id) %>%
+  slice_max(order_by = match_score, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  select(
+    news_id, news_date, newspaper, city, state, number_of_matches, url,
+    speech_id, speech_date, days_after, subject, box_folder, match_score
+  )
 ```
-
-
-
-# count years
-```{r}
-parsed_df |> 
-  count(year) |> 
-  arrange(desc(n))
-
-```
-
-
-#chart
-```{r}
-parsed_df |> 
-  count(year) |> 
-ggplot(aes(y=n, x=year, fill = n)) +
-  geom_col(position = "dodge") +
-theme(legend.position = "none") +
-  scale_x_continuous(breaks = seq(1940, 1972, by = 2))+
-  labs(title = "News citations of Raymond Moley, 1939-1973",
-       y = "Articles / year",
-       x = "",
-       caption = "n=1874. Source: Newspapers.com, Graphic by Rob Wells, 11-27-2026")
-
-
-```
-
-
-
-# count dates
-```{r}
-dates <- parsed_df |> 
-  count(date) |> 
-  arrange(desc(n)) |> 
-  filter(n > 5)
-
-write_csv(dates, "major_dates_moley_news.csv")
-
-```
-
-
-
-
