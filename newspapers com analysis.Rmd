@@ -1,4 +1,4 @@
----
+# ---
 title: "Newspapers com analysis"
 author: "Wells"
 date: "2026-11-27"
@@ -11,9 +11,9 @@ I have a list of 657 speeches that Raymond Moley delivered over his lifetime and
 
 ```{r}
 # install.packages("chromote")
-# install.packages("quanteda.textstats")
+install.packages("quanteda.textstats")
 library(rvest)
-library(chromote)
+# library(chromote)
 library(tidyverse)
 library(lubridate)
 library(quanteda)
@@ -74,7 +74,7 @@ dates <- parsed_df |>
 Import speeches
 
 ```{r}
-speech <- read_csv("./Hoover_Moley_Index/Updated_moley_speeches_index.csv") |> 
+speech <- read_csv("./data/Updated_moley_speeches_index.csv") |> 
   mutate(date = mdy(date))
 
 
@@ -220,7 +220,7 @@ speech_128	13
 
 ```{r}
 x <- best_matches |> 
-  filter(speech_id == "speech_122") |> 
+  filter(speech_id == "speech_386") |> 
   select(news_date, url)
 
 
