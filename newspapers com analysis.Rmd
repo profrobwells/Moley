@@ -74,7 +74,7 @@ dates <- parsed_df |>
 Import speeches
 
 ```{r}
-speech <- read_csv("./Hoover_Moley_Index/Updated_moley_speeches_index.csv") |> 
+speech <- read_csv("./data/Updated_moley_speeches_index.csv") |> 
   mutate(date = mdy(date))
 
 
@@ -90,11 +90,30 @@ dates2 <- parsed_df |>
 
 majornews <- parsed_df |> 
   inner_join(dates2)
+```
 
+### Clean the subject line
+```{r}
+trailing_months <- paste0("\\b(", paste(c(month.name, month.abb), collapse = "|"), ")$")
 
-
+speech <- speech |> 
+  mutate(subject_clean = str_remove(subject, "\\s+[A-Z][a-z]+\\s+\\d{1,2},\\s+\\d{4}$")) |> 
+  mutate(subject_clean =  str_remove(subject_clean, "Address"), 
+         subject_clean = str_remove_all(subject_clean, "\\s*\\([^)]*\\)"),
+         subject_clean = str_squish(subject_clean),
+         subject_clean = str_squish(subject_clean),
+         subject_clean = str_remove_all(subject_clean, "[[:punct:]]"),
+         subject_clean = str_remove_all(subject_clean, "[0-9]"),
+         subject_clean = str_squish(subject_clean),
+         subject_clean = str_remove(subject_clean, trailing_months),
+         subject_clean = str_squish(subject_clean)
+         )
 
 ```
+
+
+
+
 
 fuzzy match
 
@@ -258,6 +277,37 @@ speech_122	10 - fdr third term criticized. Jamestown Civic Forum Address (NY) Ma
 best_matches |> 
   filter(speech_id =="speech_136")
 
+```
+
+
+
+### Downloading Newspapers.com - failed
+
+```{r}
+short <- best_matches |> 
+  filter(match_score == 12)
+
+
+
+```
+
+
+```{r}
+# 1. Go to the Newspapers.com sign-in page
+b$Page$navigate("https://www.newspapers.com/signin/")
+Sys.sleep(3)
+
+# 2. Click the email box and type your email
+b$Runtime$evaluate('document.querySelector("input[type=email], input[name*=email], #email").focus()')
+b$Input$insertText(text = "robwells@umd.edu")
+
+# 3. Click the password box and type your password
+b$Runtime$evaluate('document.querySelector("input[type=password]").focus()')
+b$Input$insertText(text = "uYZ9NXYKL5$Bl4lj0WAV")
+```
+
+```{r}
+b$Runtime$evaluate('document.querySelector("button[type=submit]").click()')
 ```
 
 
