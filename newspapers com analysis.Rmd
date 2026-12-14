@@ -1,4 +1,4 @@
----
+# ---
 title: "Newspapers com analysis"
 author: "Wells"
 date: "2026-11-27"
@@ -11,9 +11,9 @@ I have a list of 657 speeches that Raymond Moley delivered over his lifetime and
 
 ```{r}
 # install.packages("chromote")
-# install.packages("quanteda.textstats")
+install.packages("quanteda.textstats")
 library(rvest)
-library(chromote)
+# library(chromote)
 library(tidyverse)
 library(lubridate)
 library(quanteda)
@@ -239,7 +239,7 @@ speech_128	13
 
 ```{r}
 x <- best_matches |> 
-  filter(speech_id == "speech_122") |> 
+  filter(speech_id == "speech_386") |> 
   select(news_date, url)
 
 
