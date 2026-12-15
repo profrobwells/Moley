@@ -205,10 +205,23 @@ I analyzed **4,049 articles** that Moley wrote from March 6, 1937 to July 14, 19
 </details>
 
 
-### Articles over decades
+###Chart: Count of Moley's Newsweek, newspaper columns by decade
 
 
 ```{r}
+
+# new deacdes column
+articles <- articles |> 
+  mutate(decade = paste0(substr(year, 0, 3), "0"))
+
+decades <- articles |> 
+  group_by(pubtitle) |> 
+  distinct(filename, .keep_all = TRUE) |> 
+  count(decade)
+  
+
+
+
 pub_colors <- c(
   "LAT" = "#2171b5",
   "Newsweek" = "#d7191c"
@@ -302,19 +315,18 @@ ggplot(top_bigrams, aes(x = uses, y = reorder(bigram, uses))) +
 
 ```
 
-**AI technology dominates the top word pairs** (*artificial intelligence* appears in half of the articles); *mental health* and *health care* are the only health pairs.
+
 
 ### Topic modeling
 
 ```{r topic-model, cache = TRUE}
-# Topic model (LDA), following the LADAL tutorial, with three changes:
-# 1) a longer stop-word list (the same as for the bigrams), plus "ai" and "health"
-#    (search words found in nearly every article) and "percent";
-# 2) curly apostrophes made straight so words like "don't" match the list;
-# 3) no stemming, so the topic words stay readable
-lda_stopwords <- c(stop_words$word, "ai", "health", "percent")
 
-textdata <- articles %>% select(filename, sentence) %>% as.data.frame()
+lda_stopwords <- c(stop_words$word, "copyright owner", "reproduction prohibited", "patent office", "u.s patent", "registered u.s", "chicago journal", "commerce syndicate", "york city", "los angeles", "permission", "reproduced", "raymond", "moley", "★", "newsweek")
+
+textdata <- articles %>%
+  select(doc_id = filename, text = sentence) %>%
+  as.data.frame()
+  
 corpus <- Corpus(DataframeSource(textdata))
 
 processedCorpus <- tm_map(corpus, content_transformer(tolower))
@@ -337,32 +349,55 @@ topicModel <- LDA(DTM, K, method = "Gibbs", control = list(iter = 500, alpha = 0
 theta <- posterior(topicModel)$topics   # how much of each article is about each topic
 ```
 
-```{r topic-labels}
-# Topic names: chosen after reading each topic's top 15 words and its top 5 headlines
-topic_labels <- c("1" = "Consumer AI products", "2" = "Lifestyle and entertainment", "3" = "AI business and markets", "4" = "Medicine and patient care", "5" = "Government and politics", "6" = "Research and universities")
-topic_colors <- setNames(RColorBrewer::brewer.pal(6, "Dark2"), topic_labels)
-
-# One row per article and topic, with the article's details
-topic_docs <- as_tibble(theta, rownames = "filename") %>%
-  pivot_longer(-filename, names_to = "topic", values_to = "share") %>%
-  mutate(topic = topic_labels[topic]) %>%
-  left_join(articles %>% select(filename, date, period, outlet, headline), by = "filename")
-```
-
-Topic modeling finds groups of words that often appear together across many articles; each group is a *topic*. I used LDA (latent Dirichlet allocation) with six topics, after removing stop words and the search words *AI* and *health*, which appear in nearly every article. The model treats each article as a mix of topics and estimates how much of the article is about each one (for example, 60% medicine and 20% business, with the rest spread across the other 4 topics). I named each topic after reading its 15 most probable words and its most typical articles.
-
-<details>
-<summary>Method details: the top 15 words and the name of each topic</summary>
 
 ```{r topic-naming}
+# Topic names: chosen after reading each topic's top 15 words and its top 5 headlines
+topic_labels <- c(
+  "1" = "political_press_history", 
+  "2" = "federal_government",      
+  "3" = "industry_labor",       
+  "4" = "tax_spend",               
+  "5" = "foreign_policy",          
+  "6" = "partisan_politics"       
+)
+#create a reference table in R
+named_topics <- tibble(Topic = 1:K,
+       `Top 15 words` = apply(terms(topicModel, 15), 2, paste, collapse = ", "),
+       Name = topic_labels) |> 
+  as.data.frame()
+
+
 # How the topics were named: each topic's 15 most probable words and the name given
 tibble(Topic = 1:K,
        `Top 15 words` = apply(terms(topicModel, 15), 2, paste, collapse = ", "),
        Name = topic_labels) %>%
-  kbl(caption = "Naming the topics") %>%
+  kbl(caption = "Topics in Moley's journalism") %>%
   kable_styling(bootstrap_options = c("striped", "condensed"), font_size = 13) %>%
   column_spec(3, bold = TRUE)
 ```
+
+
+```{r}
+topic_colors <- setNames(RColorBrewer::brewer.pal(6, "Dark2"), topic_labels)
+
+# Ensure 1 row per filename in metadata so left_join doesn't multiply rows
+article_meta <- articles %>%
+  distinct(filename, .keep_all = TRUE) %>%
+  select(filename, date, year, decade, pubtitle, title)
+
+topic_docs <- as_tibble(theta, rownames = "filename") %>%
+  pivot_longer(-filename, names_to = "topic", values_to = "share") %>%
+  filter(share >= 0.05) %>% # Keep topics with at least 5% share
+  mutate(topic = topic_labels[topic]) %>%
+  left_join(article_meta, by = "filename")
+```
+
+
+
+<details>
+<summary>Method details: the top 15 words and the name of each topic</summary>
+
+XXXXX
 </details>
 <br>
 
@@ -379,68 +414,67 @@ tidy(topicModel, matrix = "beta") %>%
   scale_y_reordered() +
   scale_fill_manual(values = topic_colors) +
   facet_wrap(~ topic, scales = "free_y", ncol = 3) +
-  labs(title = "Six narratives in U.S. news about AI and health: top 10 words in each topic",
+  labs(title = "Six top narratives for Raymond Moley's journalism",
        x = "Probability of the word in the topic", y = NULL,
-       caption = paste0("LDA topic model, k = 6; ", nrow(articles), " U.S. news articles\nGraphic by Zirong Li")) +
+       caption = "LDA topic model, k = 6; Newsweek, L.A. Times columns\nGraphic by Rob Wells and Zirong Li") +
   theme_minimal(base_size = 11)
 ```
-**Only the medicine topic has health words at its core.** The lifestyle topic has no AI or health words: it collects articles that mention them only in passing.
+
 
 ```{r topic-headlines}
 # The two articles most strongly associated with each topic (articles without a headline skipped)
 topic_docs %>%
-  filter(headline != "No Headline In Original") %>%
+  filter(title != "No Headline In Original") %>%
   group_by(topic) %>%
   slice_max(share, n = 2, with_ties = FALSE) %>%
   ungroup() %>%
-  transmute(Topic = topic, Headline = headline, Outlet = outlet, Date = format(date, "%b %Y")) %>%
+  transmute(Topic = topic, Headline = title, Pubtitle = pubtitle, Date = format(date, "%b %Y")) %>%
   kbl(caption = "Example articles: the two that are most about each topic") %>%
   kable_styling(bootstrap_options = c("striped", "condensed"), font_size = 13) %>%
   collapse_rows(columns = 1, valign = "top")
 ```
-**Only the medicine topic's examples are about health care,** such as Mayo Clinic using AI to predict patient falls. The examples for the other topics are about AI companies, products, politics, research and student life.
+
 
 ```{r topic-time, fig.width = 9, fig.height = 4.5}
 # Average percent of each article about each topic, by period
 topic_period <- topic_docs %>%
-  group_by(period, topic) %>%
+  group_by(decade, topic) %>%
   summarize(share = mean(share), .groups = "drop")
 
 # Short period names for the x-axis (full dates are in the caption)
-short_periods <- c(P1 = "2022–23", P2 = "2024", P3 = "2025", P4 = "2026")
-topic_caption <- paste0("LDA topic model, k = 6; ", nrow(articles), " U.S. news articles; ",
-                        "2022–23 = Dec 2022 – Dec 2023, 2026 = Jan – Sep 2026\nGraphic by Zirong Li")
+short_periods <- c(P1 = "1930s", P2 = "1940s", P3 = "1950s", P4 = "1960s")
+topic_caption <- paste0("LDA topic model, k = 6, Moley's Newsweek, L.A. Times columns\nGraphic by Rob Wells and Zirong Li")
 
 # Medicine in color, the other five topics in gray
-medicine <- topic_period %>% filter(topic == "Medicine and patient care")
-others   <- topic_period %>% filter(topic != "Medicine and patient care")
-medicine_color <- topic_colors["Medicine and patient care"]
+partisan <- topic_period %>% filter(topic == "partisan_politics")
+others   <- topic_period %>% filter(topic != "partisan_politics")
+partisan_color <- topic_colors["partisan_politics"]
 
-ggplot(mapping = aes(x = period, y = share, group = topic)) +
+ggplot(mapping = aes(x = decade, y = share, group = topic)) +
   geom_line(data = others, color = "gray75", linewidth = 1) +
   geom_point(data = others, color = "gray75", size = 2) +
-  geom_line(data = medicine, color = medicine_color, linewidth = 1.8) +
-  geom_point(data = medicine, color = medicine_color, size = 3) +
-  geom_text(data = medicine, aes(label = scales::percent(share, accuracy = 1)),
-            color = medicine_color, vjust = 2, size = 3.8, fontface = "bold") +
+  geom_line(data = partisan, color = partisan_color, linewidth = 1.8) +
+  geom_point(data = partisan, color = partisan_color, size = 3) +
+  geom_text(data = partisan, aes(label = scales::percent(share, accuracy = 1)),
+            color = partisan_color, vjust = 2, size = 3.8, fontface = "bold") +
   # Labels at the right end of the lines, in place of a legend
-    ggplot2::annotate("sentence", x = 4.12, y = 0.148, label = "Medicine and\npatient care", hjust = 0, size = 3.8,
-           color = medicine_color, fontface = "bold", lineheight = 0.9) +
+    ggplot2::annotate("text", x = 4.12, y = 0.148, label = "partisan \npolitics", hjust = 0, size = 3.8,
+           color = partisan_color, fontface = "bold", lineheight = 0.9) +
   ggplot2::annotate("text", x = 4.12, y = 0.185, label = "Other five\ntopics", hjust = 0, size = 3.8,
            color = "gray50", lineheight = 0.9) +
   scale_x_discrete(labels = short_periods, expand = expansion(add = c(0.3, 1.1))) +
   scale_y_continuous(labels = scales::percent, limits = c(0, 0.3), breaks = seq(0, 0.3, 0.1)) +
-  labs(title = "Medicine and patient care vs. the other five topics, by period",
+  labs(title = "Partisan coverage vs. the other five topics, by decade",
        x = NULL, y = "Average percent of an article", caption = topic_caption) +
   theme_minimal(base_size = 12) +
   theme(panel.grid.minor = element_blank())
 ```
-**Medicine and patient care was one of the two smallest topics in every period.** It dropped to 10% in 2024, the lowest of any topic in any period, and has held at about 15% since.
+
 
 ```{r topic-time-panels, fig.width = 9, fig.height = 5.5}
 # Each topic over time, one panel per topic, with the percent at each point
 topic_period %>%
-  ggplot(aes(x = period, y = share, color = topic, group = topic)) +
+  ggplot(aes(x = decade, y = share, color = topic, group = topic)) +
   geom_line(linewidth = 1.2) +
   geom_point(size = 2.5) +
   geom_text(aes(label = scales::percent(share, accuracy = 1)),
@@ -455,34 +489,31 @@ topic_period %>%
   theme(strip.text = element_text(face = "bold", size = 10.5),
         panel.grid.minor = element_blank())
 ```
-**The leading topic changed:** research led early coverage (26%), consumer AI products peaked in 2024 (22%), and by 2026 business (19%), lifestyle (18%) and politics (17%) were the largest.
+
 
 <div class="summary">
 
-#### Summary of Result 2
+#### Topic models
 
-**RQ2: What are the main narratives?** U.S. coverage of AI and health tells six stories of similar size (14% to 18% of coverage each). Five are about AI as a business, a consumer product, a political issue, a research field or part of everyday life. Only one, **medicine and patient care, is mainly about health, and it is the smallest** (14%; research 18%, business 18%, consumer products 17%, politics 16%, lifestyle 16%).
-
-- **Most of the coverage is about AI itself, not health.** 18 of the top 20 bigrams are not about health; most name AI technology, such as *generative AI*, *AI models* and *data centers*.
-- **When the coverage is about health, it is about medical care and mental health.** *Mental health* and *health care* are the second and third most frequent bigrams, and the medicine topic centers on care, patients, doctors and mental health.
-- **The leading topic changed over time,** from research (2022–23) to consumer products (2024) to business (2026), **but health-focused topic was one of the two smallest topics in every period.**
+xxx narrative xxx
 
 </div>
 
-## Result 3: Description of AI – How Is AI Described?
+## Keyword in context (KWIC)
+#### Words used near "Nixon", "Kennedy"
+The 60 most frequent words within six words of each mention of Nixon and Kennedy. Larger words are used more often.
 
-### Keyword in context (KWIC)
-#### Words used near "ChatGPT" and "chatbot"
-The 60 most frequent words within six words of each mention of ChatGPT or a chatbot. Larger words are used more often.
-
-```{r kwic, fig.width = 7, fig.height = 6, fig.cap = paste0("Source: Nexis Uni; ", nrow(articles), " U.S. news articles. Graphic by Zirong Li.")}
+```{r kwic, fig.width = 7, fig.height = 6, fig.cap = paste0("Source: Nexis Uni; ", nrow(metadata), " U.S. news articles. Graphic by Rob Wells and Zirong Li.")}
 # Turn the articles into quanteda tokens
 ai_tokens <- articles %>%
-  corpus(docid_field = "filename", text_field = "sentence") %>%
+  group_by(filename) %>%
+  mutate(doc_id = paste0(filename, "_", row_number())) %>%
+  ungroup() %>%
+  corpus(docid_field = "doc_id", text_field = "sentence") %>%
   tokens(remove_punct = TRUE)
 
 # Every mention of ChatGPT or a chatbot, with six words on each side
-ai_kwic <- kwic(ai_tokens, pattern = c("chatgpt", "chatbot*"), window = 6) %>%
+ai_kwic <- kwic(ai_tokens, pattern = c("Nixon", "Kennedy"), window = 6) %>%
   as_tibble()
 
 # Words used most often around these mentions: drop stop words, numbers,
@@ -505,7 +536,7 @@ wordcloud(words = context_words$word, freq = context_words$uses,
           max.words = 60, random.order = FALSE, rot.per = 0,
           colors = brewer.pal(8, "Dark2"), scale = c(4, 0.8))
 ```
-**Around ChatGPT and chatbots, the news names companies and products and presents chatbots as a source of information and advice.** The health words nearby are *mental*, *medical*, *care*, *patients* and *suicide*; *health* looks large partly because of one product name, "ChatGPT Health."
+
 
 ```{r kwic-examples}
 # Six random mentions as examples (short lines only)
@@ -513,14 +544,14 @@ set.seed(2026)
 ai_kwic %>%
   slice_sample(n = 6) %>%
   transmute(Before = pre, Keyword = keyword, After = post) %>%
-  kbl(align = c("r", "c", "l"), caption = "Six example mentions of ChatGPT or chatbots (random sample)") %>%
+  kbl(align = c("r", "c", "l"), caption = "Six example mentions of Nixon and Kennedy") %>%
   kable_styling(bootstrap_options = c("striped", "condensed"), font_size = 14) %>%
   column_spec(2, bold = TRUE, color = "#d95f02")
 ```
-**Three of the six random mentions involve personal relationships with chatbots**, including a death and teens who use chatbots as confidants.
 
-### Adjectives describing AI (dependency parsing)
-Dependency parsing finds every adjective that grammatically describes *AI*, *ChatGPT* or *chatbot*. I sorted the 577 that describe AI into seven groups.
+
+## Adjectives describing Nixon and Kennedy (dependency parsing)
+Dependency parsing finds every adjective that grammatically describes *Nixon*, *Kennedy* 
 
 <details>
 <summary>Method details: how the adjectives were cleaned and grouped</summary>
@@ -533,94 +564,87 @@ Dependency parsing finds every adjective that grammatically describes *AI*, *Cha
 <br>
 
 ```{r udpipe, cache = TRUE}
-# Parse only the sentences that mention AI, to save time
-ai_pattern <- regex("\\b(ai|a\\.i\\.|artificial intelligence|chatgpt|chatbots?)\\b",
+# Parse only the sentences that mention Niuxon and Kennedy
+pattern <- regex("\\b(Nixon|Kennedy)\\b",
                     ignore_case = TRUE)
 
-ai_sentences <- articles %>%
+sentences <- articles %>%
   select(filename, sentence) %>%
   unnest_tokens(sentence, sentence, token = "sentences", to_lower = FALSE) %>%
-  filter(str_detect(sentence, ai_pattern)) %>%
+  filter(str_detect(sentence, pattern)) %>%
   mutate(sentence_key = paste(filename, row_number(), sep = "_"))  # one ID per sentence
 
-# Tag parts of speech and grammatical relations (NICAR workshop)
-udmodel <- udpipe_load_model("../english-ewt-ud-2.5-191206.udpipe")
-annotated <- udpipe_annotate(udmodel, x = ai_sentences$sentence,
-                             filename = ai_sentences$sentence_key) %>%
+# Tag parts of speech and grammatical relations 
+# udmodel <- udpipe_load_model("../english-ewt-ud-2.5-191206.udpipe")
+udmodel <- udpipe_download_model(language = "english")
+udmodel <- udpipe_load_model(udmodel$file_model)
+annotated <- udpipe_annotate(udmodel, x = sentences$sentence,
+                             filename = sentences$sentence_key) %>%
   as.data.frame()
 ```
 
 ```{r adjectives}
-ai_words <- c("ai", "a.i.", "a.i", "chatgpt", "chatbot", "chatbots")
+words<- c("kennedy", "nixon")
 
 annotated <- annotated %>% mutate(word = str_to_lower(token))
 
 # Words an adjective can describe: (1) the AI word itself ("generative AI");
 # (2) a noun that the AI word is attached to ("new AI tools")
-ai_targets <- bind_rows(
-  annotated %>% filter(word %in% ai_words) %>%
-    transmute(filename, sentence_id, head_token_id = token_id, ai_word = token),
-  annotated %>% filter(word %in% ai_words, dep_rel %in% c("compound", "amod")) %>%
-    transmute(filename, sentence_id, head_token_id, ai_word = token)) %>%
-  distinct(filename, sentence_id, head_token_id, .keep_all = TRUE)
+targets <- bind_rows(
+  annotated %>% filter(word %in% words) %>%
+    transmute(doc_id, sentence_id, head_token_id = token_id, word = token),
+  annotated %>% filter(word %in% words, dep_rel %in% c("compound", "amod")) %>%
+    transmute(doc_id, sentence_id, head_token_id, word = token)) %>%
+  distinct(doc_id, sentence_id, head_token_id, .keep_all = TRUE)
 
-head_words <- annotated %>% select(filename, sentence_id, head_token_id = token_id, head = token)
-
-# Adjectives (ADJ) that modify one of those words (relation "amod"), with the full phrase.
-# Dropped: "artificial" (part of the name "artificial intelligence") and AI words
-# that the tagger mislabels as adjectives
-ai_adjectives <- annotated %>%
-  filter(upos == "ADJ", dep_rel == "amod") %>%
-  inner_join(ai_targets, by = c("filename", "sentence_id", "head_token_id")) %>%
-  left_join(head_words, by = c("filename", "sentence_id", "head_token_id")) %>%
-  filter(!word %in% c("artificial", ai_words)) %>%
-  mutate(article = str_remove(filename, "_[0-9]+$"),
-         phrase = str_to_lower(if_else(str_to_lower(head) %in% ai_words,
-                                       paste(token, head), paste(token, ai_word, head))))
+head_words <- annotated %>% select(doc_id, sentence_id, head_token_id = token_id, head = token)
 ```
 
-```{r adjective-groups, fig.width = 8, fig.height = 4.5}
-# Groups made after reading all 270 adjectives and their phrases.
-# Words not listed here are not descriptions of AI and are left out:
-# counting or pointing words (other, own, first, many...) and tagging errors
-# (executive order, chief AI officer, mental health, Grok...)
-adjective_groups <- list(
-  "Kind of technology" = c("generative", "gen", "agentic", "multimodal", "conversational", "ambient", "physical", "predictive", "explainable", "autonomous", "open-source", "neural", "interactive", "virtual", "wearable", "custom", "customized", "general", "integrated", "local", "ai-driven", "superintelligent", "domain-specific", "consumer-focused", "personal", "experimental", "commercial", "natural"),
-  "Medical use" = c("medical", "clinical", "diagnostic", "developmental", "biological"),
-  "New or current" = c("new", "latest", "current", "modern", "recent", "future", "newer", "upcoming","older", "old", "earlier", "fresh", "inaugural", "unveiled", "eventual", "traditional", "classic", "standard"),
-  "Powerful, big or popular" = c("powerful", "popular", "major", "large", "largest", "top", "capable", "advanced", "sophisticated", "smarter", "famous", "global", "prominent", "dominant", "influential", "hottest", "biggest", "big", "massive", "small", "smaller", "smallest", "transformative", "revolutionary", "viral", "free", "cheaper", "affordable", "accessible", "available", "daily", "stronger", "rival", "full", "extensive", "heavy", "intensive"),
-  "Positive judgment" = c("responsible", "safe", "good", "best", "better", "effective", "efficient", "acceptable", "sustainable", "trustworthy", "reliable", "ethical", "secure", "cool", "great", "compelling", "impactful", "valuable", "positive", "optimistic", "successful", "knowledgeable", "intuitive", "personable", "proactive", "coherent", "organized", "predictable", "fine"),
-  "Negative judgment" = c("controversial", "unchecked", "unauthorized", "undetectable", "deceptive", "exploitative", "fake", "false", "frightening", "harmful", "incessant", "incorrect", "intrusive", "malicious", "manipulative", "misleading", "non-vetted", "unregulated", "unsanctioned", "unsupervised", "unsustainable", "unfettered", "systemic", "turbulent", "bad", "profound", "demonstrable", "faceless", "challenging", "arbitrary", "dependent", "blurred"),
-  "Origin or policy" = c("chinese", "american", "israeli", "australian", "italian", "non-american", "democratic", "federal", "statewide", "regulatory", "wide", "burdensome","antitrust", "private", "internal"))
 
-# Turn the list into a two-column table (group, word) and attach a group to each adjective use
-group_lookup <- enframe(adjective_groups, name = "group", value = "word") %>% unnest(word)
+```{r}
+adjectives <- annotated %>%
+  filter(upos == "ADJ", dep_rel == "amod") %>%
+  inner_join(
+    targets %>% select(doc_id, sentence_id, head_token_id, target_word = word),
+    by = c("doc_id", "sentence_id", "head_token_id")
+  ) %>%
+  left_join(
+    head_words,
+    by = c("doc_id", "sentence_id", "head_token_id")
+  ) %>%
+  mutate(
+    article = str_remove(doc_id, "_[0-9]+$"),
+    phrase = str_to_lower(if_else(
+      str_to_lower(head) %in% str_to_lower(words),
+      paste(token, head),
+      paste(token, target_word, head)
+    ))
+  )
+```
 
-grouped_adjectives <- ai_adjectives %>%
-  inner_join(group_lookup, by = "word") %>%   # keeps only the grouped words
-  left_join(articles %>% select(filename, period), by = c("article" = "filename"))
 
-group_counts <- grouped_adjectives %>%
-  group_by(group) %>%
+```{r}
+group_counts <- adjectives %>%
+  group_by(phrase) %>%
   summarize(uses = n(), articles = n_distinct(article)) %>%
   arrange(desc(uses))
 
 # One color per group (ColorBrewer Set2), used in all three displays below
-group_colors <- c("Kind of technology" = "#66c2a5", "New or current" = "#8da0cb", "Powerful, big or popular" = "#e78ac3", "Positive judgment" = "#a6d854", "Negative judgment" = "#fc8d62", "Origin or policy" = "#e5c494", "Medical use" = "#ffd92f")
+group_colors <- c("new nixon" = "#66c2a5", "elder kennedy" = "#8da0cb")
 
-ggplot(group_counts, aes(x = uses, y = reorder(group, uses), fill = group)) +
+ggplot(group_counts, aes(x = uses, y = reorder(phrase, uses), fill = phrase)) +
   geom_col(show.legend = FALSE) +
   geom_text(aes(label = paste0(uses, " (", articles, " articles)")), hjust = -0.1, size = 3.5) +
   scale_fill_manual(values = group_colors) +
   scale_x_continuous(expand = expansion(mult = c(0, 0.3))) +
-  labs(title = "Adjectives describing AI, by group",
+  labs(title = "Adjectives describing Nixon, Kennedy",
       subtitle = "Label: times used (number of articles)",
        x = "Number of times used", y = NULL,
-       caption = paste0("Source: Nexis Uni; ", nrow(articles), " U.S. news articles; ", nrow(grouped_adjectives), " adjective uses (dependency parsing with udpipe)\nGraphic by Zirong Li")) +
+       caption = "newsweek and Los Angeles Times columns\nGraphic by Rob Wells and Zirong Li") +
   theme_minimal(base_size = 12)
 ```
 <br>
-**Most descriptions are neutral: what kind of AI it is, how new it is and how powerful it is.** Judgments make up only 16% of uses, and only 14 uses call AI medical or clinical.
+#???
 
 ```{r adjective-examples}
 # The four most used adjectives in each group, each with its most common phrase
